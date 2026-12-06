@@ -22,8 +22,8 @@
     "transforms.outbox.table.field.event.key": "aggregateid",
     "transforms.outbox.table.expand.json.payload": "true",
     "topic.creation.default.replication.factor": "1",
-    "topic.creation.default.partitions": "1",
-    "topic.creation.default.retention.ms": "86400000",
+    "topic.creation.default.partitions": "3",
+    "topic.creation.default.retention.ms": "691200000",
     "topic.creation.default.message.timestamp.type": "LogAppendTime"
   }
 }
