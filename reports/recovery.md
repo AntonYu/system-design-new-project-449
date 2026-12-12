@@ -15,6 +15,13 @@ Instance у API поменяться не должен, потому что мы
 
 При смене версии уведомителя у новых поездок будет текст `v1`. При проверке health запроса у API такси будет такой же `instance`, как и до отката уведомителя. Идентификатор самого уведомителя должен смениться, после отката статус показывает `v1`.
 
+
+### Прогноз опыта 3
+
+При отключении уведомителя будет работать только синхронизация Kafka -> `notify_inbox` (с `job_created = false`), уведомитель создавать `notification_jobs` не будет. После включения уведомителя догон будет не более, чем 80 фактов/с, потому что такое ограничение стоит `maxAttemptsPerSecond`, в реальности должно быть около этого значения из-за локального стенда и отсутствия сетевых задержек. Догон 2000 уведомлений займет в таком случае 2000 / 80 = 25 секунд, что укладывается в требование "восстановиться за 5 минут".
+
+
+
 ## Условия опыта
 
 TODO. Шаг «Выпуск и нагрузка». Политика отправителя, объём накопленной работы, число экземпляров, ключ и число партиций каждого стенда.
@@ -26,6 +33,11 @@ TODO. Шаг «Выпуск и нагрузка». Политика отправ
 ### Условия опыта 2
 
 Команды опыта: откат уведомителя на старую версию `make notifier-release VERSION=v1`. Создаем 3 поездки `make trip`. После `notifier-stop` и `notifier-start` версия шаблона уведомителя сохраняется, `instance` меняется. Смотрим instance API-такси по `localhost:8080/health`.
+
+### Условия опыта 3
+
+Команды опыта: запоминаем максимальный `trips.id`, выключаем уведомитель `make notifier-stop` и создаем 2000 поездок `make traffic N=2000`. Далее включаем уведомитель `make notifier-start` и ждем доставки всех уведомлений, проверка по `make notifications`. Запросом проверяем время между первым и последним доставленным уведомлением, затем `make freshness`.
+
 
 ## Итоги прогона
 
@@ -202,6 +214,114 @@ docker compose exec -T notifier curl -fsS localhost:8082/health
 {"status":"ok","instance":"cefe0dd2-756d-42f8-b336-cbeec5768fd1"}
 ```
 
+
+### Итоги опыта 3
+
+```
+❯ make psql
+docker compose exec db psql -U postgres -d taxi
+psql (18.7)
+Type "help" for help.
+
+taxi=# SELECT max(id) FROM trips;
+ max
+-----
+ 229
+(1 row)
+
+❯ make notifier-stop
+docker compose stop notifier
+[+] stop 1/1
+ ✔ Container system-design-new-project-449-notifier-1 Stopped                                                                                                                                                  0.2s
+
+❯ make traffic N=2000
+docker compose exec -T -e N=2000 -e HOT=0.7 -e DAYS_BACK=0 -e RPS=0 app node bin/traffic.ts
+завершено поездок: 2000
+Длительность генерации 4.77 с, фактический темп 419.55 поездок/с
+
+❯ make psql
+docker compose exec db psql -U postgres -d taxi
+psql (18.7)
+Type "help" for help.
+
+taxi=# SELECT count(*) FROM notify_inbox
+taxi-# WHERE eventtype = 'created' AND NOT historical AND NOT job_created;
+ count
+-------
+  2000
+(1 row)
+
+❯ make notifier-start
+docker compose up -d --wait notifier
+[+] up 3/3
+ ✔ Container system-design-new-project-449-db-1       Healthy                                                                                                                                                  0.6s
+ ✔ Container system-design-new-project-449-provider-1 Healthy                                                                                                                                                  0.6s
+ ✔ Container system-design-new-project-449-notifier-1 Healthy                                                                                                                                                  2.6s
+
+❯ make notifications
+docker compose exec -T db psql -U postgres -d taxi -c 'SELECT state, count(*), max(attempts) AS attempts FROM notification_jobs GROUP BY state'
+   state   | count | attempts
+-----------+-------+----------
+ pending   |  1514 |        0
+ delivered |   715 |      162
+(2 rows)
+
+
+❯ make notifications
+docker compose exec -T db psql -U postgres -d taxi -c 'SELECT state, count(*), max(attempts) AS attempts FROM notification_jobs GROUP BY state'
+   state   | count | attempts
+-----------+-------+----------
+ delivered |  2229 |      162
+(1 row)
+
+
+❯ make psql
+docker compose exec db psql -U postgres -d taxi
+psql (18.7)
+Type "help" for help.
+
+taxi=# SELECT count(*),
+taxi-#        max(delivered_at) - min(first_attempt_at) AS catch_up,
+taxi-#        round(count(*) / extract(epoch FROM max(delivered_at) - min(first_attempt_at))) AS per_second
+taxi-# FROM notification_jobs
+taxi-# WHERE trip_id >229
+taxi-# ;
+ count |    catch_up     | per_second
+-------+-----------------+------------
+  2000 | 00:00:33.143992 |         60
+(1 row)
+
+taxi=# \q
+ 2m 2s
+❯ make freshness
+docker compose exec -T app node bin/freshness.ts
+{
+  "expected": {
+    "notifications": "2229",
+    "projection": "4442"
+  },
+  "complete": true,
+  "notifications": {
+    "samples": "2229",
+    "p95_seconds": 176.4251566
+  },
+  "projection": {
+    "samples": "4442",
+    "p95_seconds": 0.7812968499999999
+  },
+  "attempts": {
+    "peak_attempts_per_second": "64"
+  },
+  "jobs": [
+    {
+      "state": "delivered",
+      "n": "2229"
+    }
+  ]
+}
+```
+
+
 ## Вывод
 
 TODO. Шаг «Выпуск и нагрузка». Сопоставление с прогнозом и требованием восстановления, пределы вывода на одном компьютере и общей базе.
@@ -213,3 +333,11 @@ TODO. Шаг «Выпуск и нагрузка». Сопоставление с
 ### Вывод по опыту 2
 
 Данные опыта совпали с прогнозом. После отката версии уведомителя, уведомления для новых поездок стали приходить с шаблоном `v1`. Инстанс API-сервиса такси, также как и в прошлом опыте, не поменялся. Версия шаблона `v1` сохранилась после остановки и запуска уведомителя. Уже доставленные сообщения с прошлого опыта остались с шаблоном `v2`. Инстанс уведомителя после остановки и нового запуска поменялся.
+
+### Вывод по опыту 3
+
+Данные опыта практически совпали с прогнозом. `make freshness` показывает, что все успешно доставлено (`complete: true`). Доставка 2000 уведомлений после включения сервиса произошла за 33с, это около 2000 / 33 = 60/с, что укладывается в требование "восстановление свежести за 5 минут после возобновления". Расхождение с прогнозом  (60/с вместо 80/с, 33 с вместо 25) - это потолок политики, а отправления у нас упираются в единственную копию уведомителя. `make freshness` показал p95 = 177 сек - это время простоя + догона уведомлений. Пиковое значение доставки уведомлений: 64/сек, сопоставимо с нашим прогнозом "до 80/сек". Опыт проводился на локальном стенде, поэтому в реальных боевых условиях и на разных базах могут быть другие результаты.
+
+В расчетах для догона за 5 минут было необходимо минимум 28 уведомлений/с, а у нас 60/с. Это ниже теоретических расчетов 80/с и ниже лимитов провайдера 100/с. В лимит провайдера не упираемся, отправитель ограничен своей скоростью работы.
+
+У показателей p95 = 0.781 сек, так что остановка уведомителя на них не повлияла.
