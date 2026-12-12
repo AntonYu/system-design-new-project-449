@@ -778,11 +778,10 @@ docker compose exec -T app node bin/freshness.ts
 ```
 ❯ make down
 docker compose down -v --remove-orphans
-[+] down 8/8
- ✔ Container system-design-new-project-449-connect-1  Removed                                                                                                                                                  1.6s
+[+] down 7/7
  ✔ Container system-design-new-project-449-app-1      Removed                                                                                                                                                  0.1s
- ✔ Container system-design-new-project-449-notifier-2 Removed                                                                                                                                                  0.2s
  ✔ Container system-design-new-project-449-notifier-1 Removed                                                                                                                                                  0.2s
+ ✔ Container system-design-new-project-449-connect-1  Removed                                                                                                                                                  1.7s
  ✔ Container system-design-new-project-449-provider-1 Removed                                                                                                                                                  0.1s
  ✔ Container system-design-new-project-449-db-1       Removed                                                                                                                                                  0.1s
  ✔ Container system-design-new-project-449-kafka-1    Removed                                                                                                                                                  0.7s
@@ -796,7 +795,7 @@ docker compose up -d --wait db
 docker compose run --rm app make setup
 [+] run 2/2
  ✔ Container system-design-new-project-449-db-1                 Healthy                                                                                                                                        0.0s
- ✔ Container system-design-new-project-449-app-run-da244e4a9742 Created                                                                                                                                        0.0s
+ ✔ Container system-design-new-project-449-app-run-39829b7e847a Created                                                                                                                                        0.0s
 npm ci
 
 added 19 packages, and audited 20 packages in 2s
@@ -845,7 +844,7 @@ docker compose stop app
  ✔ Container system-design-new-project-449-app-1 Stopped                                                                                                                                                       0.1s
 docker compose run --rm --no-deps app make migrate
 [+] run 1/1
- ✔ Container system-design-new-project-449-app-run-fca37753931b Created                                                                                                                                        0.0s
+ ✔ Container system-design-new-project-449-app-run-f9943a87df35 Created                                                                                                                                        0.0s
 npm run migrate
 
 > migrate
@@ -860,7 +859,7 @@ applied migrations/006-review.sql
 applied seed.sql
 docker compose run --rm --no-deps app node bin/backfill.ts
 [+] run 1/1
- ✔ Container system-design-new-project-449-app-run-7a4a3884433b Created                                                                                                                                        0.0s
+ ✔ Container system-design-new-project-449-app-run-29ac3e48d2fa Created                                                                                                                                        0.0s
 Начальный снимок опубликовал 0 фактов. Граница активации сохранена.
 docker compose up -d --wait --force-recreate app
 [+] up 2/2
@@ -885,16 +884,29 @@ docker compose up -d --wait notifier
 ❯ make report
 docker compose exec -T db psql -U postgres -d taxi -v ON_ERROR_STOP=1 -q < db/report.sql
 
-❯ make traffic N=1000
-docker compose exec -T -e N=1000 -e HOT=0.7 -e DAYS_BACK=0 -e RPS=0 app node bin/traffic.ts
-завершено поездок: 1000
-Длительность генерации 2.65 с, фактический темп 376.93 поездок/с
+❯ make traffic N=60 HOT=0.7
+docker compose exec -T -e N=60 -e HOT=0.7 -e DAYS_BACK=0 -e RPS=0 app node bin/traffic.ts
+завершено поездок: 60
+Длительность генерации 0.21 с, фактический темп 280.37 поездок/с
 
 ❯ make partitions
 docker compose exec -T kafka /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic events.trip
-events.trip:0:702
-events.trip:1:660
-events.trip:2:638
+events.trip:0:56
+events.trip:1:40
+events.trip:2:24
+
+❯ make psql
+docker compose exec db psql -U postgres -d taxi
+psql (18.7)
+Type "help" for help.
+
+taxi=# SELECT kafka_partition, count(DISTINCT eventid) FROM trip_facts WHERE eventtype = 'created' AND NOT historical GROUP BY 1;
+ kafka_partition | count
+-----------------+-------
+               0 |    28
+               1 |    20
+               2 |    12
+(3 rows)
 ```
 
 #### Вариант с ключом city
@@ -903,12 +915,12 @@ events.trip:2:638
 ❯ make down
 docker compose down -v --remove-orphans
 [+] down 7/7
- ✔ Container system-design-new-project-449-app-1      Removed                                                                                                                                                  0.1s
- ✔ Container system-design-new-project-449-connect-1  Removed                                                                                                                                                  2.0s
  ✔ Container system-design-new-project-449-notifier-1 Removed                                                                                                                                                  0.2s
+ ✔ Container system-design-new-project-449-app-1      Removed                                                                                                                                                  0.1s
+ ✔ Container system-design-new-project-449-connect-1  Removed                                                                                                                                                  1.5s
  ✔ Container system-design-new-project-449-provider-1 Removed                                                                                                                                                  0.1s
- ✔ Container system-design-new-project-449-db-1       Removed                                                                                                                                                  0.1s
  ✔ Container system-design-new-project-449-kafka-1    Removed                                                                                                                                                  0.8s
+ ✔ Container system-design-new-project-449-db-1       Removed                                                                                                                                                  0.1s
  ✔ Network system-design-new-project-449_default      Removed                                                                                                                                                  0.1s
 
 ❯ make up
@@ -919,10 +931,10 @@ docker compose up -d --wait db
 docker compose run --rm app make setup
 [+] run 2/2
  ✔ Container system-design-new-project-449-db-1                 Healthy                                                                                                                                        0.0s
- ✔ Container system-design-new-project-449-app-run-cdef8932a3a1 Created                                                                                                                                        0.0s
+ ✔ Container system-design-new-project-449-app-run-50abeaff1bf7 Created                                                                                                                                        0.0s
 npm ci
 
-added 19 packages, and audited 20 packages in 3s
+added 19 packages, and audited 20 packages in 2s
 
 found 0 vulnerabilities
 npm notice
@@ -944,7 +956,7 @@ applied migrations/006-review.sql
 applied seed.sql
 docker compose up -d --wait app provider
 [+] up 3/3
- ✔ Container system-design-new-project-449-db-1       Healthy                                                                                                                                                  0.6s
+ ✔ Container system-design-new-project-449-db-1       Healthy                                                                                                                                                  0.7s
  ✔ Container system-design-new-project-449-provider-1 Healthy                                                                                                                                                  2.1s
  ✔ Container system-design-new-project-449-app-1      Healthy                                                                                                                                                  5.6s
 docker compose up -d --wait kafka connect
@@ -958,20 +970,17 @@ outbox-connector.json: коннектор outbox применён
 projection-sink.json: коннектор projection-sink применён
 docker compose up -d --wait notifier
 [+] up 3/3
- ✔ Container system-design-new-project-449-db-1       Healthy                                                                                                                                                  0.6s
  ✔ Container system-design-new-project-449-provider-1 Healthy                                                                                                                                                  0.6s
+ ✔ Container system-design-new-project-449-db-1       Healthy                                                                                                                                                  0.6s
  ✔ Container system-design-new-project-449-notifier-1 Healthy                                                                                                                                                  2.6s
  30s
-❯ make activagte
-make: *** No rule to make target `activagte'.  Stop.
-
 ❯ make activate
 docker compose stop app
 [+] stop 1/1
  ✔ Container system-design-new-project-449-app-1 Stopped                                                                                                                                                       0.1s
 docker compose run --rm --no-deps app make migrate
 [+] run 1/1
- ✔ Container system-design-new-project-449-app-run-a4361a4fc3c5 Created                                                                                                                                        0.0s
+ ✔ Container system-design-new-project-449-app-run-4de99a5918c8 Created                                                                                                                                        0.0s
 npm run migrate
 
 > migrate
@@ -986,7 +995,7 @@ applied migrations/006-review.sql
 applied seed.sql
 docker compose run --rm --no-deps app node bin/backfill.ts
 [+] run 1/1
- ✔ Container system-design-new-project-449-app-run-fcc8df3928e7 Created                                                                                                                                        0.0s
+ ✔ Container system-design-new-project-449-app-run-282ce7ec17a2 Created                                                                                                                                        0.0s
 Начальный снимок опубликовал 0 фактов. Граница активации сохранена.
 docker compose up -d --wait --force-recreate app
 [+] up 2/2
@@ -995,32 +1004,45 @@ docker compose up -d --wait --force-recreate app
 /Library/Developer/CommandLineTools/usr/bin/make stream-up
 docker compose up -d --wait kafka connect
 [+] up 3/3
- ✔ Container system-design-new-project-449-db-1      Healthy                                                                                                                                                   0.5s
  ✔ Container system-design-new-project-449-kafka-1   Healthy                                                                                                                                                   0.5s
  ✔ Container system-design-new-project-449-connect-1 Healthy                                                                                                                                                   0.5s
+ ✔ Container system-design-new-project-449-db-1      Healthy                                                                                                                                                   0.5s
 docker compose exec -T app node bin/apply.ts
 notification-sink.json: коннектор notification-sink применён
 outbox-connector.json: коннектор outbox применён
 projection-sink.json: коннектор projection-sink применён
 docker compose up -d --wait notifier
 [+] up 3/3
- ✔ Container system-design-new-project-449-db-1       Healthy                                                                                                                                                  0.5s
  ✔ Container system-design-new-project-449-provider-1 Healthy                                                                                                                                                  0.5s
  ✔ Container system-design-new-project-449-notifier-1 Healthy                                                                                                                                                  0.5s
+ ✔ Container system-design-new-project-449-db-1       Healthy                                                                                                                                                  0.5s
 
 ❯ make report
 docker compose exec -T db psql -U postgres -d taxi -v ON_ERROR_STOP=1 -q < db/report.sql
 
-❯ make traffic N=1000
-docker compose exec -T -e N=1000 -e HOT=0.7 -e DAYS_BACK=0 -e RPS=0 app node bin/traffic.ts
-завершено поездок: 1000
-Длительность генерации 2.52 с, фактический темп 396.51 поездок/с
+❯ make traffic N=60 HOT=0.7
+docker compose exec -T -e N=60 -e HOT=0.7 -e DAYS_BACK=0 -e RPS=0 app node bin/traffic.ts
+завершено поездок: 60
+Длительность генерации 0.21 с, фактический темп 284.36 поездок/с
 
 ❯ make partitions
 docker compose exec -T kafka /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic events.trip
-events.trip:0:186
-events.trip:1:1610
-events.trip:2:204
+events.trip:0:6
+events.trip:1:104
+events.trip:2:10
+
+❯ make psql
+docker compose exec db psql -U postgres -d taxi
+psql (18.7)
+Type "help" for help.
+
+taxi=# SELECT kafka_partition, count(DISTINCT eventid) FROM trip_facts WHERE eventtype = 'created' AND NOT historical GROUP BY 1;
+ kafka_partition | count
+-----------------+-------
+               0 |     3
+               1 |    52
+               2 |     5
+(3 rows)
 ```
 
 
@@ -1065,21 +1087,37 @@ TODO. Шаг «Выпуск и нагрузка». Сопоставление с
 #### Вариант с ключом tripId
 
 По распределению видно, что каждая партиция получила примерно равное количество сообщений:
-* events.trip:0:702 - 702 / 2000 * 100 = 35%
-* events.trip:1:660 - 660 / 2000 * 100 = 33%
-* events.trip:2:638 - 638 / 2000 * 100 = 32%
+```
+ kafka_partition | count
+-----------------+-------
+               0 |    28
+               1 |    20
+               2 |    12
+```
+               
+* 0 - 28 / 60 * 100 = 47%
+* 1 - 20 / 60 * 100 = 33%
+* 2 - 12 / 60 * 100 = 20%
 
-Разница в 3% между самой заполненной и самой незаполненной партицией небольшая, должна быть еще меньше на бОльших объемах событий. Считаем что распределение по ключу `tripId` идет равномерно.
+Разница в 27% между самой заполненной и самой незаполненной партицией объясняется маленькими объемами событий. На 60 поездках разброс заметный, но требование по ключу `tripId` выполнено: все 3 партиции заняты, в самой загруженной 28 из 60 поездок, это меньше половины (30).
 
 
 #### Вариант с ключом city
 
 Видно что распределение неравномерное:
-* events.trip:0:186 - 186 / 2000 * 100 = 9%
-* events.trip:1:1610 - 1610 / 2000 * 100 = 80%
-* events.trip:2:204 - 204 / 2000 * 100 = 10%
+```
+ kafka_partition | count
+-----------------+-------
+               0 |     3
+               1 |    52
+               2 |     5
+```
 
-Так получилось, потому что 70% поездок были с одного города и на партицию `events.trip:1` пришлось 2 города, поэтому там 80% сообщений. Партиции 0 и 2 принимали сообщения из двух других городов. Прогноз "70% и больше, в остальных 10-20%" сбылся: 80%, 9%, 10%. При догоне одному консьюмеру достанется 80% работы, а два других быстро закончат и будут простаивать.
+* 0 - 3 / 60 * 100 = 5%
+* 1 - 52 / 60 * 100 = 87%
+* 2 - 5 / 60 * 100 = 8%
+
+Так получилось, потому что 70% поездок были с одного города и на партицию `1` пришлось 2 города, поэтому там 87% поездок. Партиции 0 и 2 принимали сообщения из двух других городов. Прогноз "70% и больше, в остальных 10-20%" сбылся: 87%, 5%, 8%. 5% и 8% не дотягивают до 10%, это объясняется маленькими объемами данных. При догоне одному консьюмеру достанется 87% работы, а два других быстро закончат и будут простаивать.
 
 В нашем случае ключ `tripId` показал равномерное распределение, что сошлось с прогнозом. Этот вариант лучше, чем `city`, потому что приемники нагружены равномерно, и при догоне работают все три.
 
