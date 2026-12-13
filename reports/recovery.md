@@ -69,6 +69,23 @@ TODO. Шаг «Выпуск и нагрузка». Политика отправ
 В `publish-event.sql` поставить `city` вместо `tripId` (меняем `aggregateid`), далее все команды как в варианте с ключом `tripId`.
 
 
+### Условия опыта 6
+
+Команды опыта: добавляем новый отчет в `db/report-v2.sql`. Заново инициализируем стенд через `make down`, `make up`, `make activate`, `make report`. Добавляем 1000 поездок `make traffic N=1000 DAYS_BACK=3` и проверяем что API поездок работает `docker compose exec -T app curl -s localhost:8080/health`. После этого генератор остановлен, новые поездки не создаем. Далее смотрим количество попыток доставок уведомлений `SELECT count(*) FROM provider_attempts`, делаем перестроение отчетов `make rebuild-report`, `make partitions` и `make lag` должны показать одинаковые `LAG=0` для `connect-projection-sink` и `connect-projection-rebuild`, а `CURRENT-OFFSET` должен совпасть с тем что было в `make partitions`. Далее делаем сверку отчетов в базе:
+
+```
+SELECT count(*) FROM daily_report;
+SELECT count(*) FROM daily_report_v2;
+
+SELECT count(*)
+FROM daily_report r
+JOIN daily_report_v2 v ON r.city = v.city AND r.day = v.day AND r.event_type = v.event_type
+WHERE r.trips = v.trips AND r.total = v.total;
+
+-- кол-во попыток доставок должно совпасть с тем, что было до перестроения
+SELECT count(*) FROM provider_attempts;
+```
+
 ## Итоги прогона
 
 TODO. Шаг «Выпуск и нагрузка». Доставленные версии текста и идентификатор экземпляра API, время догона, время подтверждения партии для одного и двух отправителей, вывод `make freshness` и пик попыток, распределение созданий по партициям для обоих ключей.
@@ -1045,6 +1062,190 @@ taxi=# SELECT kafka_partition, count(DISTINCT eventid) FROM trip_facts WHERE eve
 (3 rows)
 ```
 
+### Итоги опыта 6
+
+```
+❯ make down
+docker compose down -v --remove-orphans
+[+] down 7/7
+ ✔ Container system-design-new-project-449-notifier-1 Removed                                                                                                                                                  0.2s
+ ✔ Container system-design-new-project-449-connect-1  Removed                                                                                                                                                  1.5s
+ ✔ Container system-design-new-project-449-app-1      Removed                                                                                                                                                  0.1s
+ ✔ Container system-design-new-project-449-provider-1 Removed                                                                                                                                                  0.1s
+ ✔ Container system-design-new-project-449-kafka-1    Removed                                                                                                                                                  0.8s
+ ✔ Container system-design-new-project-449-db-1       Removed                                                                                                                                                  0.2s
+ ✔ Network system-design-new-project-449_default      Removed                                                                                                                                                  0.1s
+
+❯ make up
+docker compose up -d --wait db
+[+] up 2/2
+ ✔ Network system-design-new-project-449_default Created                                                                                                                                                       0.0s
+ ✔ Container system-design-new-project-449-db-1  Healthy                                                                                                                                                       2.6s
+docker compose run --rm app make setup
+[+] run 2/2
+ ✔ Container system-design-new-project-449-db-1                 Healthy                                                                                                                                        0.0s
+ ✔ Container system-design-new-project-449-app-run-6e0ed5e28990 Created                                                                                                                                        0.0s
+npm ci
+
+added 19 packages, and audited 20 packages in 1s
+
+found 0 vulnerabilities
+npm run migrate
+
+> migrate
+> node src/migrate.ts
+
+applied migrations/001-schema.sql
+applied migrations/002-outbox.sql
+applied migrations/003-chaos.sql
+applied migrations/004-delivery.sql
+applied migrations/005-historical.sql
+applied migrations/006-review.sql
+applied seed.sql
+docker compose up -d --wait app provider
+[+] up 3/3
+ ✔ Container system-design-new-project-449-db-1       Healthy                                                                                                                                                  0.7s
+ ✔ Container system-design-new-project-449-app-1      Healthy                                                                                                                                                  5.6s
+ ✔ Container system-design-new-project-449-provider-1 Healthy                                                                                                                                                  2.1s
+docker compose up -d --wait kafka connect
+[+] up 3/3
+ ✔ Container system-design-new-project-449-db-1      Healthy                                                                                                                                                   4.7s
+ ✔ Container system-design-new-project-449-kafka-1   Healthy                                                                                                                                                   4.7s
+ ✔ Container system-design-new-project-449-connect-1 Healthy                                                                                                                                                  14.7s
+docker compose exec -T app node bin/apply.ts
+notification-sink.json: коннектор notification-sink применён
+outbox-connector.json: коннектор outbox применён
+projection-sink.json: коннектор projection-sink применён
+docker compose up -d --wait notifier
+[+] up 3/3
+ ✔ Container system-design-new-project-449-db-1       Healthy                                                                                                                                                  0.6s
+ ✔ Container system-design-new-project-449-provider-1 Healthy                                                                                                                                                  0.6s
+ ✔ Container system-design-new-project-449-notifier-1 Healthy                                                                                                                                                  2.6s
+ 29s
+❯ make activate
+docker compose stop app
+[+] stop 1/1
+ ✔ Container system-design-new-project-449-app-1 Stopped                                                                                                                                                       0.1s
+docker compose run --rm --no-deps app make migrate
+[+] run 1/1
+ ✔ Container system-design-new-project-449-app-run-ff6f64006187 Created                                                                                                                                        0.0s
+npm run migrate
+
+> migrate
+> node src/migrate.ts
+
+applied migrations/001-schema.sql
+applied migrations/002-outbox.sql
+applied migrations/003-chaos.sql
+applied migrations/004-delivery.sql
+applied migrations/005-historical.sql
+applied migrations/006-review.sql
+applied seed.sql
+docker compose run --rm --no-deps app node bin/backfill.ts
+[+] run 1/1
+ ✔ Container system-design-new-project-449-app-run-e155bc92d466 Created                                                                                                                                        0.0s
+Начальный снимок опубликовал 0 фактов. Граница активации сохранена.
+docker compose up -d --wait --force-recreate app
+[+] up 2/2
+ ✔ Container system-design-new-project-449-db-1  Healthy                                                                                                                                                       0.6s
+ ✔ Container system-design-new-project-449-app-1 Healthy                                                                                                                                                       5.6s
+/Library/Developer/CommandLineTools/usr/bin/make stream-up
+docker compose up -d --wait kafka connect
+[+] up 3/3
+ ✔ Container system-design-new-project-449-db-1      Healthy                                                                                                                                                   0.5s
+ ✔ Container system-design-new-project-449-kafka-1   Healthy                                                                                                                                                   0.5s
+ ✔ Container system-design-new-project-449-connect-1 Healthy                                                                                                                                                   0.5s
+docker compose exec -T app node bin/apply.ts
+notification-sink.json: коннектор notification-sink применён
+outbox-connector.json: коннектор outbox применён
+projection-sink.json: коннектор projection-sink применён
+docker compose up -d --wait notifier
+[+] up 3/3
+ ✔ Container system-design-new-project-449-db-1       Healthy                                                                                                                                                  0.5s
+ ✔ Container system-design-new-project-449-provider-1 Healthy                                                                                                                                                  0.5s
+ ✔ Container system-design-new-project-449-notifier-1 Healthy                                                                                                                                                  0.5s
+ 8s
+❯ make report
+docker compose exec -T db psql -U postgres -d taxi -v ON_ERROR_STOP=1 -q < db/report.sql
+
+❯ make traffic N=1000 DAYS_BACK=3
+docker compose exec -T -e N=1000 -e HOT=0.7 -e DAYS_BACK=3 -e RPS=0 app node bin/traffic.ts
+завершено поездок: 1000
+Длительность генерации 2.72 с, фактический темп 367.65 поездок/с
+
+❯ make psql
+docker compose exec db psql -U postgres -d taxi
+psql (18.7)
+Type "help" for help.
+
+taxi=# SELECT count(*) FROM provider_attempts;
+ count
+-------
+  1000
+(1 row)
+
+
+❯ make rebuild-report
+docker compose exec -T app node bin/rebuild.ts
+daily_report_v2 построено. Сверьте его с daily_report при остановленном генераторе.
+
+❯ docker compose exec -T app curl -s localhost:8080/health
+{"status":"ok","instance":"a5ee91f4-996a-420d-ac04-992b679790a9"}
+
+❯ make partitions
+docker compose exec -T kafka /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic events.trip
+events.trip:0:702
+events.trip:1:660
+events.trip:2:638
+
+❯ make lag
+docker compose exec -T kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --all-groups 2>/dev/null | grep -E 'GROUP|events' || true
+GROUP                     TOPIC           PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG             CONSUMER-ID                                                                 HOST            CLIENT-ID
+connect-notification-sink events.trip     0          702             702             0               connector-consumer-notification-sink-0-4926a7f5-a333-46a6-a444-505ec9314104 /172.19.0.6     connector-consumer-notification-sink-0
+connect-notification-sink events.trip     1          660             660             0               connector-consumer-notification-sink-0-4926a7f5-a333-46a6-a444-505ec9314104 /172.19.0.6     connector-consumer-notification-sink-0
+connect-notification-sink events.trip     2          638             638             0               connector-consumer-notification-sink-0-4926a7f5-a333-46a6-a444-505ec9314104 /172.19.0.6     connector-consumer-notification-sink-0
+GROUP                      TOPIC           PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG             CONSUMER-ID                                                                  HOST            CLIENT-ID
+connect-projection-rebuild events.trip     0          702             702             0               connector-consumer-projection-rebuild-0-26d29781-6564-4d63-9b09-9e239f815005 /172.19.0.6     connector-consumer-projection-rebuild-0
+connect-projection-rebuild events.trip     1          660             660             0               connector-consumer-projection-rebuild-0-26d29781-6564-4d63-9b09-9e239f815005 /172.19.0.6     connector-consumer-projection-rebuild-0
+connect-projection-rebuild events.trip     2          638             638             0               connector-consumer-projection-rebuild-0-26d29781-6564-4d63-9b09-9e239f815005 /172.19.0.6     connector-consumer-projection-rebuild-0
+GROUP                   TOPIC           PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG             CONSUMER-ID                                                               HOST            CLIENT-ID
+connect-projection-sink events.trip     0          702             702             0               connector-consumer-projection-sink-0-570b05db-c7e8-44c4-9306-67818326d4c0 /172.19.0.6     connector-consumer-projection-sink-0
+connect-projection-sink events.trip     1          660             660             0               connector-consumer-projection-sink-0-570b05db-c7e8-44c4-9306-67818326d4c0 /172.19.0.6     connector-consumer-projection-sink-0
+connect-projection-sink events.trip     2          638             638             0               connector-consumer-projection-sink-0-570b05db-c7e8-44c4-9306-67818326d4c0 /172.19.0.6     connector-consumer-projection-sink-0
+
+❯ make psql
+docker compose exec db psql -U postgres -d taxi
+psql (18.7)
+Type "help" for help.
+
+taxi=# SELECT count(*) FROM daily_report;
+ count
+-------
+    20
+(1 row)
+
+taxi=# SELECT count(*) FROM daily_report_v2;
+ count
+-------
+    20
+(1 row)
+
+taxi=# SELECT count(*)
+taxi-# FROM daily_report r
+taxi-# JOIN daily_report_v2 v ON r.city = v.city AND r.day = v.day AND r.event_type = v.event_type
+taxi-# WHERE r.trips = v.trips AND r.total = v.total;
+ count
+-------
+    20
+(1 row)
+
+taxi=# SELECT count(*) FROM provider_attempts;
+ count
+-------
+  1000
+(1 row)
+```
+
 
 ## Вывод
 
@@ -1122,3 +1323,8 @@ TODO. Шаг «Выпуск и нагрузка». Сопоставление с
 В нашем случае ключ `tripId` показал равномерное распределение, что сошлось с прогнозом. Этот вариант лучше, чем `city`, потому что приемники нагружены равномерно, и при догоне работают все три.
 
 Порядок фактов поездки сохраняется при любом из двух ключей, так что выбор решает только распределение.
+
+
+### Вывод по опыту 6
+
+По запросам в таблицы отчетов видно, что отчеты совпадают: 20 строк в каждом отчете, все 20 совпали по числу и сумме, лишних сочетаний нет. У групп консьюмеров одинаковое текущее смещение: сверка на границе 702/660/638 по партициям, обе группы дочитали до нее. Новых отправок уведомлений не было (1000 попыток до и 1000 после), потому что мы добавили только новую группу консьюмеров в показатели (у `projection-rebuild` своя группа, и пишет она только в свою таблицу `trip_facts_v2`, позиция `notification-sink` не сдвигается). Пересчет только перечитывает журнал и сдвигает оффсет своей группы консьюмеров, эту операцию можно делать сколько угодно раз. Отправка нотификаций вызывает внешнее действие - отправку уведомления пользователю - и перечитывание этой группой кносьюмеров может вызвать повторную отправку уведомлений пользователю. Действующий отчет `daily_report` работает, как и раньше, добавление нового отчета на нем не сказалось.
